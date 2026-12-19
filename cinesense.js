@@ -15,13 +15,14 @@
     var PREFIX = 'csai-door';
     var TOKEN_KEY = 'csai_token';
     var ROWS_NAME = 'csai_rows';
+    var ROWS_STORE = 'csai_rows_cache';
     var SEP = ' · ';
     // Copy of settings.TRANSLATION_LANGUAGES + en; guarded by a test.
     var SITE_LANGS = ['bg', 'cs', 'de', 'el', 'es', 'fr', 'he', 'hu', 'it', 'ja', 'ko', 'pl', 'pt', 'ro', 'ru', 'uk', 'en'];
 
     var cache = {};
     var cacheKeys = [];
-    var rowsState = { key: '', list: null, waiting: null, served: false, entry: null };
+    var rowsState = { key: '', list: null, waiting: null, served: false, entry: null, fresh: '' };
     var pairing = null;
     var settingsItems = {};
 
@@ -57,6 +58,8 @@
         cacheKeys = [];
         rowsState.list = null;
         rowsState.key = '';
+        rowsState.fresh = '';
+        attempt(function () { Lampa.Storage.set(ROWS_STORE, ''); });
     }
 
     function safeLink(url) {
@@ -468,6 +471,8 @@
             if (list && key === viewerKey() + ':' + uiLang()) {
                 rowsState.list = list;
                 rowsState.key = key;
+                rowsState.fresh = key;
+                attempt(function () { Lampa.Storage.set(ROWS_STORE, { key: key, list: list, saved_at: Date.now() }); });
                 if (!waiting.length && !rowsState.served && list.length) attempt(registerRows);
             }
             waiting.forEach(function (fn) { fn(); });
@@ -483,21 +488,57 @@
         }, function () { settle(null); }, true);
     }
 
+    // The last list the server sent for this viewer and language, whatever its age.
+    function storedRows(key) {
+        try {
+            var saved = Lampa.Storage.get(ROWS_STORE, '');
+            if (typeof saved === 'string') saved = saved ? JSON.parse(saved) : null;
+            if (!saved || typeof saved !== 'object' || saved.key !== key || !Array.isArray(saved.list)) return null;
+            var list = [];
+            saved.list.forEach(function (r) {
+                if (isRow(r) && typeof r.id === 'string' && r.id && typeof r.title === 'string' && r.title) list.push({ id: r.id, title: r.title });
+            });
+            return list;
+        } catch (e) {
+            return null;
+        }
+    }
+
     function rowsCall() {
         var key = viewerKey() + ':' + uiLang();
         if (!rowsState.list || rowsState.key !== key) {
-            loadRows();
-            rowsState.served = false;
-            return [];
+            var stored = storedRows(key);
+            if (stored) {
+                rowsState.list = stored;
+                rowsState.key = key;
+            } else {
+                loadRows();
+                rowsState.served = false;
+                return [];
+            }
         }
-        rowsState.served = rowsState.list.length > 0;
-        return rowsState.list.map(rowLineFn);
+        var lines = rowsState.list.map(rowLineFn);
+        rowsState.served = lines.length > 0;
+        if (rowsState.fresh !== key) loadRows();
+        return lines;
+    }
+
+    // Lampa's late path puts a row's lines by the row's own name among the names of the lines,
+    // so once a list is known the entry is named like its first line.
+    function entryName() {
+        var list = rowsState.list;
+        return list && list.length ? 'csai_' + list[0].id : ROWS_NAME;
     }
 
     // Rows that arrive after the main screen was built join it through ContentRows' late path.
     function registerRows() {
         if (rowsState.entry) Lampa.ContentRows.remove(rowsState.entry);
-        rowsState.entry = { name: ROWS_NAME, title: 'CineSenseAI', screen: ['main'], index: 1, call: rowsCall };
+        if (!rowsState.list) {
+            var key = viewerKey() + ':' + uiLang();
+            rowsState.list = storedRows(key);
+            if (rowsState.list) rowsState.key = key;
+        }
+        rowsState.entry = { name: entryName(), title: 'CineSenseAI', screen: ['main'], index: 1, call: rowsCall };
         Lampa.ContentRows.add(rowsState.entry);
     }
 
