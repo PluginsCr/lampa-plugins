@@ -240,7 +240,8 @@
         var parts = texts(row.parts);
         var over = row.kind === 'irritants' && typeof row.over_text === 'string' && row.over_text ? row.over_text : '';
         var badge = row.kind === 'age' ? row.badge : '';
-        if (row.kind !== 'age' && row.kind !== 'mood' && row.kind !== 'irritants') return null;
+        // A subscriber's season summary (`seasons`) is drawn as the mood row is; a kind not known here is skipped.
+        if (row.kind !== 'age' && row.kind !== 'mood' && row.kind !== 'irritants' && row.kind !== 'seasons') return null;
         if (!parts.length && !over) return null;
         return buildLine(typeof row.label === 'string' ? row.label : '', parts, over, badge);
     }
